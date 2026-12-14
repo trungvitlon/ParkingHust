@@ -62,4 +62,55 @@ class NavigationUtils {
       p1.longitude + (p2.longitude - p1.longitude) * t,
     );
   }
+
+  // 3. TÍNH MỐC THỜI GIAN DỰ KIẾN ĐẾN LỚP (GỬI XE + ĐI BỘ) & ĐÁNH GIÁ KỊP GIỜ
+  static ClassArrivalEstimate calculateClassArrival({
+    required int walkingMinutes,
+    required DateTime classStartTime,
+    int parkingMinutes = 4,
+    DateTime? now,
+  }) {
+    final current = now ?? DateTime.now();
+    final totalMinutes = parkingMinutes + walkingMinutes;
+    final estimatedArrival = current.add(Duration(minutes: totalMinutes));
+    final marginMinutes = classStartTime.difference(estimatedArrival).inMinutes;
+
+    final ArrivalPunctuality status;
+    if (marginMinutes >= 5) {
+      status = ArrivalPunctuality.onTime;
+    } else if (marginMinutes >= 0) {
+      status = ArrivalPunctuality.tight;
+    } else {
+      status = ArrivalPunctuality.late;
+    }
+
+    return ClassArrivalEstimate(
+      estimatedArrival: estimatedArrival,
+      parkingMinutes: parkingMinutes,
+      walkingMinutes: walkingMinutes,
+      totalMinutes: totalMinutes,
+      marginMinutes: marginMinutes,
+      status: status,
+    );
+  }
+}
+
+enum ArrivalPunctuality { onTime, tight, late }
+
+class ClassArrivalEstimate {
+  final DateTime estimatedArrival;
+  final int parkingMinutes;
+  final int walkingMinutes;
+  final int totalMinutes;
+  final int marginMinutes;
+  final ArrivalPunctuality status;
+
+  const ClassArrivalEstimate({
+    required this.estimatedArrival,
+    required this.parkingMinutes,
+    required this.walkingMinutes,
+    required this.totalMinutes,
+    required this.marginMinutes,
+    required this.status,
+  });
 }

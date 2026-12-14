@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import '../models/parking_lot.dart';
 import '../screens/search_screen.dart'; // Để lấy thông tin CampusBuilding
 import '../screens/navigation_screen.dart';
+import '../utils/navigation_utils.dart';
 
-class RouteNavigationModal extends StatelessWidget {
+class RouteNavigationModal extends StatefulWidget {
   final ParkingLot lot;
   final CampusBuilding building;
   final double distance;
@@ -18,9 +19,55 @@ class RouteNavigationModal extends StatelessWidget {
   });
 
   @override
+  State<RouteNavigationModal> createState() => _RouteNavigationModalState();
+}
+
+class _RouteNavigationModalState extends State<RouteNavigationModal> {
+  late TimeOfDay _classStartTime;
+
+  @override
+  void initState() {
+    super.initState();
+    final defaultStart = DateTime.now().add(const Duration(minutes: 20));
+    _classStartTime = TimeOfDay.fromDateTime(defaultStart);
+  }
+
+  DateTime _getClassStartDateTime() {
+    final now = DateTime.now();
+    return DateTime(
+      now.year,
+      now.month,
+      now.day,
+      _classStartTime.hour,
+      _classStartTime.minute,
+    );
+  }
+
+  String _formatHm(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  Future<void> _pickClassTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _classStartTime,
+    );
+    if (picked != null) {
+      setState(() => _classStartTime = picked);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final eta = NavigationUtils.calculateClassArrival(
+      walkingMinutes: widget.walkingMinutes,
+      classStartTime: _getClassStartDateTime(),
+    );
+
     return Container(
-      height: MediaQuery.of(context).size.height * 0.75,
+      height: MediaQuery.of(context).size.height * 0.78,
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -46,8 +93,8 @@ class RouteNavigationModal extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Lộ trình đến ${building.name}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                      Text('Điểm gửi: ${lot.name}', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                      Text('Lộ trình đến ${widget.building.name}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      Text('Điểm gửi: ${widget.lot.name}', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -73,14 +120,18 @@ class RouteNavigationModal extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      _buildRouteStat(Icons.timer_outlined, 'Tổng thời gian', '~${walkingMinutes + 4} phút'),
+                      _buildRouteStat(Icons.timer_outlined, 'Tổng thời gian', '~${eta.totalMinutes} phút'),
                       Container(height: 30, width: 1, color: Colors.red.shade200),
-                      _buildRouteStat(Icons.directions_walk, 'Đi bộ nội khu', '${distance.toInt()}m (~$walkingMinutes ph)'),
+                      _buildRouteStat(Icons.directions_walk, 'Đi bộ nội khu', '${widget.distance.toInt()}m (~${widget.walkingMinutes} ph)'),
                       Container(height: 30, width: 1, color: Colors.red.shade200),
-                      _buildRouteStat(Icons.local_parking, 'Chỗ trống', '${lot.availableSlots} chỗ'),
+                      _buildRouteStat(Icons.local_parking, 'Chỗ trống', '${widget.lot.availableSlots} chỗ'),
                     ],
                   ),
                 ),
+                const SizedBox(height: 16),
+
+                // THẺ DỰ KIẾN GIỜ ĐẾN LỚP (TASK 9 & 10)
+                _buildClassArrivalCard(eta),
                 const SizedBox(height: 20),
 
                 const Text('HƯỚNG DẪN TỪNG CHẶNG DI CHUYỂN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.grey, letterSpacing: 1.1)),
@@ -90,7 +141,7 @@ class RouteNavigationModal extends StatelessWidget {
                 _buildStepItem(
                   icon: Icons.two_wheeler,
                   color: Colors.blue,
-                  title: 'Chặng 1: Di chuyển xe máy đến ${lot.name}',
+                  title: 'Chặng 1: Di chuyển xe máy đến ${widget.lot.name}',
                   subtitle: 'Đi theo cổng chính khuôn viên (Đại Cồ Việt/Trần Đại Nghĩa) rẽ vào làn gửi xe.',
                   isLast: false,
                 ),
@@ -100,7 +151,7 @@ class RouteNavigationModal extends StatelessWidget {
                   icon: Icons.check_circle_outline,
                   color: Colors.green,
                   title: 'Chặng 2: Check-in & Để xe tại bãi',
-                  subtitle: 'Quẹt thẻ sinh viên tại cổng barrier (${lot.name} hiện còn ${lot.availableSlots} chỗ trống).',
+                  subtitle: 'Quẹt thẻ sinh viên tại cổng barrier (${widget.lot.name} hiện còn ${widget.lot.availableSlots} chỗ trống).',
                   isLast: false,
                 ),
 
@@ -108,8 +159,8 @@ class RouteNavigationModal extends StatelessWidget {
                 _buildStepItem(
                   icon: Icons.directions_walk,
                   color: const Color(0xFFB71C1C),
-                  title: 'Chặng 3: Đi bộ vào ${building.name}',
-                  subtitle: 'Khoảng cách ${distance.toInt()} mét. Đi theo hành lang nội bộ rẽ vào sảnh chính.',
+                  title: 'Chặng 3: Đi bộ vào ${widget.building.name}',
+                  subtitle: 'Khoảng cách ${widget.distance.toInt()} mét. Đi theo hành lang nội bộ rẽ vào sảnh chính.',
                   isLast: true,
                 ),
               ],
@@ -134,8 +185,8 @@ class RouteNavigationModal extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (context) => NavigationScreen(
-                        lot: lot,
-                        building: building,
+                        lot: widget.lot,
+                        building: widget.building,
                       ),
                     ),
                   );
@@ -160,6 +211,98 @@ class RouteNavigationModal extends StatelessWidget {
                 label: const Text('Bắt đầu lộ trình', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClassArrivalCard(ClassArrivalEstimate eta) {
+    final Color statusColor;
+    final String statusLabel;
+    final String reassureMessage;
+
+    switch (eta.status) {
+      case ArrivalPunctuality.onTime:
+        statusColor = Colors.green.shade700;
+        statusLabel = 'Kịp giờ vào lớp (dư ${eta.marginMinutes} phút)';
+        reassureMessage = 'Bạn hoàn toàn yên tâm, gửi xe xong đi bộ vẫn kịp giờ vào lớp!';
+        break;
+      case ArrivalPunctuality.tight:
+        statusColor = Colors.orange.shade800;
+        statusLabel = 'Sát giờ vào lớp (dư ${eta.marginMinutes} phút)';
+        reassureMessage = 'Thời gian khá sát, bạn nên di chuyển nhanh để kịp ổn định chỗ ngồi.';
+        break;
+      case ArrivalPunctuality.late:
+        statusColor = Colors.red.shade700;
+        statusLabel = 'Có nguy cơ trễ ${eta.marginMinutes.abs()} phút';
+        reassureMessage = 'Giờ dự kiến đến sau giờ vào lớp. Hãy cân nhắc bãi gần hơn hoặc đi sớm hơn.';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: statusColor.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: statusColor.withOpacity(0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'GIỜ DỰ KIẾN ĐẾN LỚP',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _formatHm(eta.estimatedArrival),
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: statusColor),
+                  ),
+                ],
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.black87,
+                  side: BorderSide(color: Colors.grey.shade400),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: _pickClassTime,
+                icon: const Icon(Icons.schedule, size: 16),
+                label: Text(
+                  'Vào lớp: ${_classStartTime.format(context)}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Chi tiết: Gửi xe (~${eta.parkingMinutes} phút) + Đi bộ (~${eta.walkingMinutes} phút) = ~${eta.totalMinutes} phút',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: statusColor,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              statusLabel,
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            reassureMessage,
+            style: TextStyle(fontSize: 12, color: statusColor, fontWeight: FontWeight.w500),
           ),
         ],
       ),
