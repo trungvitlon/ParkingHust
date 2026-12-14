@@ -328,16 +328,18 @@ class _NavigationScreenState extends State<NavigationScreen> with TickerProvider
     }
   }
 
-  // KIỂM TRA QUÁ TẢI (<= 10%) VÀ GỢI Ý ĐỔI HƯỚNG
+  // KIỂM TRA SẮP ĐẦY (>= 85% HOẶC < 10 CHỖ) VÀ GỢI Ý ĐỔI HƯỚNG (TASK 11)
   Future<void> _checkOverloadAndSuggestReroute() async {
     if (_hasShownAlert) return;
-    double freeRatio = _activeLot.availableSlots / _activeLot.totalCapacity;
-    if (freeRatio <= 0.10) {
+    final double occupiedRatio = _activeLot.totalCapacity > 0
+        ? (_activeLot.totalCapacity - _activeLot.availableSlots) / _activeLot.totalCapacity
+        : 0.0;
+    if (occupiedRatio >= 0.85 || _activeLot.availableSlots < 10) {
       _hasShownAlert = true;
 
       final allLots = await ApiService.getParkingLots();
       final alternatives = allLots
-          .where((l) => l.id != _activeLot.id && l.availableSlots > 20)
+          .where((l) => l.id != _activeLot.id && l.isOpen && l.availableSlots > 20)
           .toList();
 
       if (alternatives.isEmpty || !mounted) return;

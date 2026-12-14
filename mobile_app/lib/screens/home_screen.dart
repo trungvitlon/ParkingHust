@@ -1,8 +1,11 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../models/parking_lot.dart';
 import '../services/api_service.dart';
 import '../widgets/traffic_stats_modal.dart';
+import 'navigation_screen.dart';
+import 'search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -259,7 +262,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    ...lots.map((lot) => _buildParkingCard(lot)),
+                    ...lots.map((lot) => _buildParkingCard(lot, lots)),
                   ],
                 );
               },
@@ -270,25 +273,69 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildParkingCard(ParkingLot lot) {
-    // Xác định màu trạng thái dựa trên đóng/mở và tỷ lệ còn trống
+  double _distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+    const double earthRadius = 6371000;
+    final double dLat = (lat2 - lat1) * (math.pi / 180.0);
+    final double dLon = (lon2 - lon1) * (math.pi / 180.0);
+    final double a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * (math.pi / 180.0)) *
+            math.cos(lat2 * (math.pi / 180.0)) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return earthRadius * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  List<Map<String, dynamic>> _findBackupLots(ParkingLot currentLot, List<ParkingLot> allLots) {
+    final openOthers = allLots
+        .where((l) => l.id != currentLot.id && l.isOpen && l.availableSlots > 0)
+        .toList();
+
+    // Ưu tiên các bãi đang ở trạng thái "Trống" (> 30% chỗ trống)
+    final freeLots = openOthers
+        .where((l) => l.totalCapacity > 0 && (l.availableSlots / l.totalCapacity) > 0.3)
+        .toList();
+    final candidates = freeLots.isNotEmpty ? freeLots : openOthers;
+
+    final withDistance = candidates.map((l) {
+      final dist = _distanceMeters(currentLot.latitude, currentLot.longitude, l.latitude, l.longitude);
+      final walkMinutes = (dist / 70).ceil().clamp(1, 30);
+      return {
+        'lot': l,
+        'distance': dist,
+        'walkMinutes': walkMinutes,
+      };
+    }).toList();
+
+    withDistance.sort((a, b) => (a['distance'] as double).compareTo(b['distance'] as double));
+    return withDistance.take(2).toList();
+  }
+
+  Widget _buildParkingCard(ParkingLot lot, List<ParkingLot> allLots) {
+    // Xác định màu trạng thái dựa trên đóng/mở và tỷ lệ lấp đầy (Task 11 & 12)
     Color statusColor;
     String statusText;
-    double freeRatio = lot.availableSlots / lot.totalCapacity;
+    final double freeRatio = lot.totalCapacity > 0 ? lot.availableSlots / lot.totalCapacity : 0.0;
+    final double occupiedRatio = 1.0 - freeRatio;
+    final bool isNearlyFull = lot.isOpen && (occupiedRatio >= 0.85 || lot.availableSlots < 10);
 
     if (!lot.isOpen) {
       statusColor = Colors.grey;
       statusText = 'Đã đóng cửa';
+    } else if (lot.availableSlots <= 0 || occupiedRatio >= 0.95) {
+      statusColor = Colors.red;
+      statusText = 'Đầy';
+    } else if (isNearlyFull) {
+      statusColor = Colors.deepOrange;
+      statusText = 'Sắp đầy';
     } else if (freeRatio > 0.3) {
       statusColor = Colors.green;
-      statusText = 'Còn nhiều chỗ';
-    } else if (freeRatio > 0.1) {
-      statusColor = Colors.orange;
-      statusText = 'Đang đông';
+      statusText = 'Trống';
     } else {
-      statusColor = Colors.red;
-      statusText = 'Sắp đầy';
+      statusColor = Colors.orange;
+      statusText = 'Đông';
     }
+
+    final List<Map<String, dynamic>> backupLots = isNearlyFull ? _findBackupLots(lot, allLots) : [];
 
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
@@ -392,6 +439,110 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
               ),
             ),
+
+            // BANNER CẢNH BÁO SẮP ĐẦY & GỢI Ý BÃI DỰ PHÒNG (TASK 12)
+            if (isNearlyFull) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange.shade300),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Colors.deepOrange.shade700, size: 20),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            lot.availableSlots <= 0
+                                ? 'Bãi đã hết chỗ! Vui lòng chọn bãi dự phòng bên dưới.'
+                                : 'Bãi sắp đầy, chỉ còn ${lot.availableSlots} chỗ trống',
+                            style: TextStyle(
+                              color: Colors.deepOrange.shade900,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (backupLots.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Gợi ý bãi dự phòng gần nhất:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                      ),
+                      const SizedBox(height: 6),
+                      ...backupLots.map((item) {
+                        final ParkingLot backup = item['lot'];
+                        final int distM = (item['distance'] as double).toInt();
+                        final int walkMin = item['walkMinutes'] as int;
+                        return Container(
+                          margin: const EdgeInsets.only(top: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.green.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      backup.name,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
+                                    Text(
+                                      'Còn ${backup.availableSlots} chỗ • Cách ${distM}m (~$walkMin ph đi bộ)',
+                                      style: TextStyle(fontSize: 11.5, color: Colors.green.shade800),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFB71C1C),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => NavigationScreen(
+                                        lot: backup,
+                                        building: CampusBuilding(
+                                          id: backup.id,
+                                          name: backup.name,
+                                          latitude: backup.latitude,
+                                          longitude: backup.longitude,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.alt_route, size: 15),
+                                label: const Text('Chuyển lộ trình', style: TextStyle(fontSize: 11.5)),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
 
             // ĐÃ BỎ NÚT CHỈ ĐƯỜNG -> THAY BẰNG NÚT XEM LƯU LƯỢNG THEO GIỜ

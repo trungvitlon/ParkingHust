@@ -20,11 +20,36 @@ export class ParkingLotsService {
       },
     });
 
-    // Trả về dữ liệu kèm số lượng xe đang gửi thực tế
-    return lots.map((lot) => ({
+    // Trả về dữ liệu kèm số lượng xe đang gửi thực tế và cờ cảnh báo sắp đầy (Task 11)
+    const enrichedLots = lots.map((lot) => {
+      const occupiedSlots = lot._count.sessions;
+      const availableSlots = lot.totalCapacity - occupiedSlots;
+      const occupiedRatio = lot.totalCapacity > 0 ? occupiedSlots / lot.totalCapacity : 0;
+      const isNearlyFull = lot.isOpen && (occupiedRatio >= 0.85 || availableSlots < 10);
+
+      return {
+        ...lot,
+        occupiedSlots,
+        availableSlots,
+        occupiedPercent: Math.round(occupiedRatio * 100),
+        isNearlyFull,
+      };
+    });
+
+    return enrichedLots.map((lot) => ({
       ...lot,
-      occupiedSlots: lot._count.sessions, // Số xe thực tế trong bãi
-      availableSlots: lot.totalCapacity - lot._count.sessions, // Số chỗ trống thực tế
+      suggestedBackupLots: lot.isNearlyFull
+        ? enrichedLots
+            .filter((other) => other.id !== lot.id && other.isOpen && other.availableSlots > 0)
+            .sort((a, b) => b.availableSlots - a.availableSlots)
+            .slice(0, 2)
+            .map((b) => ({
+              id: b.id,
+              name: b.name,
+              availableSlots: b.availableSlots,
+              totalCapacity: b.totalCapacity,
+            }))
+        : [],
     }));
   }
 

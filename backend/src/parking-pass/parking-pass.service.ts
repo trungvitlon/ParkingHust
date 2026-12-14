@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ParkingGateway } from '../parking-lots/parking.gateway';
 
@@ -33,6 +33,9 @@ export class ParkingPassService {
       studentId: user.studentId,
       plateNumber: vehicle.plateNumber,
       vehicleModel: vehicle.model,
+      ticketType: 'Vé tháng sinh viên',
+      ticketStatus: activeSession ? 'Đã check-in' : 'Chưa sử dụng',
+      isValid: true,
       status: activeSession ? 'PARKED' : 'OUT',
       session: activeSession
         ? {
@@ -43,6 +46,44 @@ export class ParkingPassService {
         : null,
       qrToken: `HUST_PASS_${user.studentId}_${Math.floor(Date.now() / 30000)}`,
     };
+  }
+
+  // 1b. Xác thực mã QR khi quét tại cổng và tự động Check-in / Check-out (Task 5)
+  async verifyQrAndCheckIn(qrToken: string, parkingLotId?: string) {
+    if (!qrToken || !qrToken.startsWith('HUST_PASS_')) {
+      throw new BadRequestException('Mã QR không hợp lệ!');
+    }
+
+    const parts = qrToken.split('_');
+    if (parts.length < 4) {
+      throw new BadRequestException('Định dạng mã QR không đúng!');
+    }
+
+    const studentId = parts[2];
+    const tokenBucket = Number(parts[3]);
+    const currentBucket = Math.floor(Date.now() / 30000);
+
+    // Cho phép sai số +/- 1 cửa sổ (30s) để tránh hết hạn ngay lúc đang quét
+    if (Number.isNaN(tokenBucket) || Math.abs(currentBucket - tokenBucket) > 1) {
+      throw new BadRequestException('Mã QR đã hết hạn! Vui lòng làm mới vé xe.');
+    }
+
+    const user = await this.prisma.user.findFirst({ where: { studentId } });
+    if (!user) {
+      throw new NotFoundException('Không tìm thấy thông tin sinh viên cho mã QR này!');
+    }
+
+    if (parkingLotId) {
+      const lot = await this.prisma.parkingLot.findUnique({ where: { id: parkingLotId } });
+      if (!lot) {
+        throw new NotFoundException('Không tìm thấy bãi gửi xe!');
+      }
+      if (!lot.isOpen) {
+        throw new BadRequestException(`${lot.name} hiện đang đóng cửa!`);
+      }
+    }
+
+    return this.toggleCheckIn(user.id, parkingLotId);
   }
 
     // 2. Quẹt thẻ vào/ra bãi + Tự động kiểm tra Cảnh báo Quá tải Real-time
@@ -82,11 +123,12 @@ export class ParkingPassService {
       // Phát WebSocket cập nhật số chỗ trống
       this.parkingGateway.notifyParkingUpdated(lot!.id, 'Cập nhật số lượng chỗ đỗ');
 
-      // KIỂM TRA REAL-TIME: Nếu tỷ lệ trống <= 10% -> PHÁT CẢNH BÁO QUÁ TẢI!
-      if (freeRatio <= 0.1) {
-        // Tìm nhà xe khác đang còn nhiều chỗ trống nhất để gợi ý đổi hướng
+      // KIỂM TRA REAL-TIME (Task 11): Tỷ lệ lấp đầy >= 85% HOẶC số chỗ trống còn lại < 10 xe
+      const occupiedRatio = lot!.totalCapacity > 0 ? occupiedCount / lot!.totalCapacity : 0;
+      if (occupiedRatio >= 0.85 || currentAvailable < 10) {
+        // Tìm nhà xe khác đang mở cửa và còn nhiều chỗ trống nhất để gợi ý đổi hướng
         const allLots = await this.prisma.parkingLot.findMany({
-          where: { id: { not: lot!.id } },
+          where: { id: { not: lot!.id }, isOpen: true },
           include: {
             _count: { select: { sessions: { where: { status: 'PARKED' } } } },
           },
@@ -94,29 +136,32 @@ export class ParkingPassService {
 
         const bestAlternative = allLots
           .map((l) => ({ ...l, realFree: l.totalCapacity - l._count.sessions }))
+          .filter((l) => l.realFree > 0)
           .sort((a, b) => b.realFree - a.realFree)[0];
 
-        const alertTitle = currentAvailable <= 0
-          ? `🚫 ${lot!.name} ĐÃ HẾT CHỖ!`
-          : `⚠️ Cảnh báo: ${lot!.name} sắp đầy!`;
+        if (bestAlternative) {
+          const alertTitle = currentAvailable <= 0
+            ? `🚫 ${lot!.name} ĐÃ HẾT CHỖ!`
+            : `⚠️ Cảnh báo: ${lot!.name} sắp đầy!`;
 
-        const alertMsg = `${lot!.name} hiện chỉ còn ${currentAvailable}/${lot!.totalCapacity} chỗ trống (${Math.round(freeRatio * 100)}%). Hệ thống gợi ý đổi hướng sang ${bestAlternative.name} (còn ${bestAlternative.realFree} chỗ).`;
+          const alertMsg = `${lot!.name} hiện chỉ còn ${currentAvailable}/${lot!.totalCapacity} chỗ trống (đã lấp đầy ${Math.round(occupiedRatio * 100)}%). Hệ thống gợi ý đổi hướng sang ${bestAlternative.name} (còn ${bestAlternative.realFree} chỗ).`;
 
-        const savedAlert = await (this.prisma as any).notification.create({
-          data: {
-            title: alertTitle,
-            message: alertMsg,
-            type: 'OVERLOAD',
-            parkingLotId: lot!.id,
-            suggestLotId: bestAlternative.id,
-          },
-        });
+          const savedAlert = await (this.prisma as any).notification.create({
+            data: {
+              title: alertTitle,
+              message: alertMsg,
+              type: 'OVERLOAD',
+              parkingLotId: lot!.id,
+              suggestLotId: bestAlternative.id,
+            },
+          });
 
-        // Phát sóng cảnh báo kèm thông tin nhà xe thay thế xuống Mobile
-        this.parkingGateway.sendSmartAlert({
-          ...savedAlert,
-          suggestLot: bestAlternative,
-        });
+          // Phát sóng cảnh báo kèm thông tin nhà xe thay thế xuống Mobile
+          this.parkingGateway.sendSmartAlert({
+            ...savedAlert,
+            suggestLot: bestAlternative,
+          });
+        }
       }
 
       return { message: `Đã check-in vào ${lot!.name}!` };
