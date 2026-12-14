@@ -39,6 +39,8 @@ dependencies:
   latlong2: ^0.9.1         # Thư viện xử lý tọa độ Vĩ độ/Kinh độ
   geolocator: ^13.0.1      # Thư viện đọc cảm biến GPS thực tế
   socket_io_client: ^3.0.2 # Thư viện WebSocket Client
+  qr_flutter: ^4.1.0       # Thư viện vẽ mã QR thật quét tại cổng
+  shared_preferences: ^2.3.2 # Lưu vé xe offline khi mạng yếu
 
 dev_dependencies:
   flutter_test:

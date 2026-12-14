@@ -1,13 +1,14 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/parking_lot.dart';
 
 class ApiService {
   // Khi test trên Edge/Chrome Web hoặc Windows Desktop dùng localhost:3000
   // (Nếu sau này chạy trên máy ảo Android Emulator thì đổi thành http://10.0.2.2:3000)
   static const String baseUrl = 'https://parking-hust-api.onrender.com';
-  //static const String baseUrl = 'http://192.168.2.103:3000'; // Địa chỉ IP của máy tính chạy backend (có thể thay đổi tùy mạng)
+  //static const String baseUrl = 'http://192.168.2.107:3000'; // Địa chỉ IP của máy tính chạy backend (có thể thay đổi tùy mạng)
   
   // BIẾN LƯU ID CỦA NGƯỜI ĐANG ĐĂNG NHẬP:
   static String? currentUserId;
@@ -26,18 +27,34 @@ class ApiService {
     }
   }
 
-  // Lấy thông tin vé xe (gửi kèm ID người đang đăng nhập)
+  // Lấy thông tin vé xe (có lưu cache offline khi mạng yếu - Task 4)
   static Future<Map<String, dynamic>> getParkingPass() async {
     final url = currentUserId != null
         ? '$baseUrl/parking-pass?userId=$currentUserId'
         : '$baseUrl/parking-pass';
+    final cacheKey = 'cached_parking_pass_${currentUserId ?? "default"}';
+    final prefs = await SharedPreferences.getInstance();
 
-    final response = await http.get(Uri.parse(url));
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body);
-    } else {
-      throw Exception('Không thể tải thông tin vé xe');
+    try {
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        await prefs.setString(cacheKey, response.body);
+        final Map<String, dynamic> data = jsonDecode(response.body);
+        data['isOfflineCache'] = false;
+        return data;
+      }
+    } catch (_) {
+      // Mạng yếu/offline -> thử đọc bản vé đã lưu cục bộ
     }
+
+    final cachedRaw = prefs.getString(cacheKey);
+    if (cachedRaw != null) {
+      final Map<String, dynamic> cachedData = jsonDecode(cachedRaw);
+      cachedData['isOfflineCache'] = true;
+      return cachedData;
+    }
+
+    throw Exception('Không thể tải thông tin vé xe (mất kết nối và chưa có bản lưu)');
   }
 
   // Quẹt thẻ vào/ra bãi đúng chiếc xe & đúng nhà xe
@@ -52,6 +69,27 @@ class ApiService {
     );
   }
 
+  // Xác thực mã QR khi check-in tại cổng (Task 5)
+  static Future<Map<String, dynamic>> verifyQrCheckIn({
+    required String qrToken,
+    required String parkingLotId,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/parking-pass/verify-qr'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'qrToken': qrToken,
+        'parkingLotId': parkingLotId,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      return data;
+    } else {
+      throw Exception(data['message'] ?? 'Mã QR không hợp lệ hoặc đã hết hạn');
+    }
+  }
+  
   // Đăng nhập
   static Future<Map<String, dynamic>> login(String account, String password) async {
     final response = await http.post(

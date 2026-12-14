@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../models/parking_lot.dart';
 import '../services/api_service.dart';
 
@@ -95,11 +96,36 @@ class _ParkingPassScreenState extends State<ParkingPassScreen> {
 
         final pass = snapshot.data!;
         final bool isParked = pass['status'] == 'PARKED';
+        final bool isOfflineCache = pass['isOfflineCache'] == true;
+        final String ticketType = pass['ticketType'] ?? 'Vé tháng sinh viên';
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             children: [
+              if (isOfflineCache)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.amber.shade400),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.wifi_off_rounded, color: Colors.amber.shade900, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Mạng yếu/Offline — Đang hiển thị vé đã lưu trên thiết bị.',
+                          style: TextStyle(fontSize: 12, color: Colors.amber.shade900, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Card(
                 elevation: 4,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -210,9 +236,14 @@ class _ParkingPassScreenState extends State<ParkingPassScreen> {
                         const SizedBox(height: 16),
                       ]
 
-                      // NẾU CHƯA GỬI XE: HIỂN THỊ MÃ QR ĐỘNG ĐỂ CHECK-IN
+                      // NẾU CHƯA GỬI XE: HIỂN THỊ MÃ QR THẬT ĐỂ CHECK-IN (TASK 4)
                       else ...[
                         const Text('MÃ QR CHECK-IN TẠI CỔNG', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$ticketType • Trạng thái: Chưa sử dụng (Hợp lệ)',
+                          style: TextStyle(fontSize: 11.5, color: Colors.green.shade700, fontWeight: FontWeight.w600),
+                        ),
                         const SizedBox(height: 12),
                         Container(
                           padding: const EdgeInsets.all(16),
@@ -223,9 +254,14 @@ class _ParkingPassScreenState extends State<ParkingPassScreen> {
                           ),
                           child: Column(
                             children: [
-                              Icon(Icons.qr_code_2, size: 160, color: Colors.grey.shade800),
+                              QrImageView(
+                                data: (pass['qrToken'] ?? '').toString(),
+                                version: QrVersions.auto,
+                                size: 170,
+                                backgroundColor: Colors.white,
+                              ),
                               const SizedBox(height: 8),
-                              Text(pass['qrToken'], style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                              Text('${pass['qrToken'] ?? ''}', style: const TextStyle(fontSize: 10, color: Colors.grey)),
                             ],
                           ),
                         ),
@@ -317,23 +353,37 @@ class _ParkingPassScreenState extends State<ParkingPassScreen> {
                         OutlinedButton.icon(
                           onPressed: canCheckIn
                               ? () async {
-                                  await ApiService.toggleCheckIn(parkingLotId: arrivedLot.id);
-                                  ApiService.arrivedLotNotifier.value = null; // Xóa trạng thái sau khi vào bãi
-                                  _loadPass();
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        backgroundColor: Colors.green,
-                                        content: Text('Đã quẹt thẻ VÀO ${arrivedLot.name}!'),
-                                      ),
+                                  try {
+                                    await ApiService.verifyQrCheckIn(
+                                      qrToken: (pass['qrToken'] ?? '').toString(),
+                                      parkingLotId: arrivedLot.id,
                                     );
+                                    ApiService.arrivedLotNotifier.value = null; // Xóa trạng thái sau khi vào bãi
+                                    _loadPass();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          backgroundColor: Colors.green,
+                                          content: Text('Đã xác thực QR & quẹt thẻ VÀO ${arrivedLot.name}!'),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          backgroundColor: Colors.red,
+                                          content: Text(e.toString().replaceAll('Exception: ', '')),
+                                        ),
+                                      );
+                                    }
                                   }
                                 }
                               : null, // <-- Khóa nút (disabled) nếu chưa đến nhà xe
-                          icon: const Icon(Icons.sensors),
+                          icon: const Icon(Icons.qr_code_scanner),
                           label: Text(
                             canCheckIn
-                                ? 'Giả lập quẹt thẻ VÀO ${arrivedLot.name}'
+                                ? 'Quét QR & Check-in VÀO ${arrivedLot.name}'
                                 : 'Giả lập quẹt thẻ VÀO bãi',
                           ),
                         ),

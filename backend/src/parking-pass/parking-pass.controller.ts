@@ -15,6 +15,11 @@ export class ParkingPassController {
     return this.parkingPassService.toggleCheckIn(body?.userId, body?.parkingLotId);
   }
 
+  @Post('verify-qr')
+  verifyQr(@Body() body: { qrToken: string; parkingLotId?: string }) {
+    return this.parkingPassService.verifyQrAndCheckIn(body?.qrToken, body?.parkingLotId);
+  }
+
   @Get('notifications')
   getNotifications() {
     return this.parkingPassService.getNotifications();
