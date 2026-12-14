@@ -168,13 +168,15 @@ class ApiService {
     }
   }
 
-  // Lấy thống kê lưu lượng vào/ra theo giờ của 1 nhà xe
+  // Lấy thống kê lưu lượng vào/ra theo giờ của 1 nhà xe (hỗ trợ lọc theo thứ - Task 3 & 6)
   static Future<Map<String, dynamic>> getParkingTraffic(
     String lotId, {
     String range = 'today',
+    String? dayOfWeek,
   }) async {
+    final dayParam = (dayOfWeek != null && dayOfWeek != 'all') ? '&dayOfWeek=$dayOfWeek' : '';
     final response = await http.get(
-      Uri.parse('$baseUrl/parking-lots/$lotId/traffic?range=$range'),
+      Uri.parse('$baseUrl/parking-lots/$lotId/traffic?range=$range$dayParam'),
     );
     if (response.statusCode == 200) {
       return jsonDecode(response.body);

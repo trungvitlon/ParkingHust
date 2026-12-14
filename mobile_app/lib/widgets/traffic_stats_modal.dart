@@ -14,9 +14,21 @@ class TrafficStatsModal extends StatefulWidget {
 
 class _TrafficStatsModalState extends State<TrafficStatsModal> {
   String _range = 'today';
+  String _selectedDay = 'all'; // 'all' hoặc '0'..'6' (CN..T7)
   late Future<Map<String, dynamic>> _trafficFuture;
   int? _selectedIndex;
   io.Socket? _socket;
+
+  final List<Map<String, String>> _dayOptions = const [
+    {'value': 'all', 'label': 'Tất cả'},
+    {'value': '1', 'label': 'T2'},
+    {'value': '2', 'label': 'T3'},
+    {'value': '3', 'label': 'T4'},
+    {'value': '4', 'label': 'T5'},
+    {'value': '5', 'label': 'T6'},
+    {'value': '6', 'label': 'T7'},
+    {'value': '0', 'label': 'CN'},
+  ];
 
   @override
   void initState() {
@@ -52,7 +64,11 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
   void _loadTraffic() {
     setState(() {
       _selectedIndex = null;
-      _trafficFuture = ApiService.getParkingTraffic(widget.lot.id, range: _range);
+      _trafficFuture = ApiService.getParkingTraffic(
+        widget.lot.id,
+        range: _range,
+        dayOfWeek: _selectedDay,
+      );
     });
   }
 
@@ -93,6 +109,7 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                   selected: _range == 'today',
                   onSelected: (_) {
                     _range = 'today';
+                    _selectedDay = 'all';
                     _loadTraffic();
                   },
                 ),
@@ -106,6 +123,33 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                   },
                 ),
               ],
+            ),
+          ),
+
+          // Bộ lọc theo ngày trong tuần (Thứ 2 - Chủ nhật) (Task 6)
+          SizedBox(
+            height: 40,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              scrollDirection: Axis.horizontal,
+              itemCount: _dayOptions.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (context, index) {
+                final day = _dayOptions[index];
+                final bool isSelected = _selectedDay == day['value'];
+                return ChoiceChip(
+                  label: Text(day['label']!, style: const TextStyle(fontSize: 11)),
+                  selected: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    _selectedDay = day['value']!;
+                    if (_selectedDay != 'all') {
+                      _range = 'week';
+                    }
+                    _loadTraffic();
+                  },
+                );
+              },
             ),
           ),
           const Divider(),
@@ -148,19 +192,28 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                     const SizedBox(height: 16),
 
                     // Chú thích màu sắc
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 16,
+                      runSpacing: 6,
                       children: [
                         _buildLegend(Colors.blue.shade600, 'Xe vào (Check-in)'),
-                        const SizedBox(width: 20),
                         _buildLegend(Colors.orange.shade600, 'Xe ra (Check-out)'),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(Icons.local_fire_department, color: Color(0xFFB71C1C), size: 14),
+                            SizedBox(width: 4),
+                            Text('Giờ cao điểm', style: TextStyle(fontSize: 12, color: Colors.black87)),
+                          ],
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),
 
                     // Biểu đồ cột đôi vuốt ngang (06h - 22h)
                     Container(
-                      height: 220,
+                      height: 230,
                       padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
                       decoration: BoxDecoration(
                         color: Colors.grey.shade50,
@@ -175,24 +228,36 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                           final item = hourly[index];
                           final int inCount = item['inCount'];
                           final int outCount = item['outCount'];
+                          final bool isPeak = item['isPeak'] == true;
                           final bool isSelected = _selectedIndex == index;
-                          const double maxBarHeight = 140.0;
+                          const double maxBarHeight = 132.0;
 
                           return GestureDetector(
                             onTap: () => setState(() => _selectedIndex = index),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                               decoration: BoxDecoration(
-                                color: isSelected ? Colors.red.shade50 : Colors.transparent,
+                                color: isSelected
+                                    ? Colors.red.shade50
+                                    : (isPeak ? Colors.red.withOpacity(0.05) : Colors.transparent),
                                 borderRadius: BorderRadius.circular(8),
+                                border: isPeak ? Border.all(color: Colors.red.shade200) : null,
                               ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
+                                  if (isPeak)
+                                    const Padding(
+                                      padding: EdgeInsets.only(bottom: 2),
+                                      child: Icon(Icons.local_fire_department, color: Color(0xFFB71C1C), size: 13),
+                                    ),
                                   Row(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      _buildBar((inCount / maxVal) * maxBarHeight, Colors.blue.shade600),
+                                      _buildBar(
+                                        (inCount / maxVal) * maxBarHeight,
+                                        isPeak ? const Color(0xFFB71C1C) : Colors.blue.shade600,
+                                      ),
                                       const SizedBox(width: 3),
                                       _buildBar((outCount / maxVal) * maxBarHeight, Colors.orange.shade600),
                                     ],
@@ -202,8 +267,8 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                                     item['label'],
                                     style: TextStyle(
                                       fontSize: 11,
-                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                      color: isSelected ? const Color(0xFFB71C1C) : Colors.black87,
+                                      fontWeight: (isSelected || isPeak) ? FontWeight.bold : FontWeight.normal,
+                                      color: (isSelected || isPeak) ? const Color(0xFFB71C1C) : Colors.black87,
                                     ),
                                   ),
                                 ],
@@ -219,18 +284,29 @@ class _TrafficStatsModalState extends State<TrafficStatsModal> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
+                        color: (selectedItem != null && selectedItem['isPeak'] == true)
+                            ? Colors.red.shade50
+                            : Colors.blue.shade50,
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.touch_app, color: Colors.blue, size: 20),
+                          Icon(
+                            (selectedItem != null && selectedItem['isPeak'] == true)
+                                ? Icons.local_fire_department
+                                : Icons.touch_app,
+                            color: (selectedItem != null && selectedItem['isPeak'] == true)
+                                ? const Color(0xFFB71C1C)
+                                : Colors.blue,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               selectedItem != null
                                   ? 'Khung ${selectedItem['label']} - ${(selectedItem['hour'] + 1).toString().padLeft(2, '0')}h: '
                                     '${selectedItem['inCount']} xe vào • ${selectedItem['outCount']} xe ra'
+                                    '${selectedItem['isPeak'] == true ? ' (Giờ cao điểm - nên tránh)' : ''}'
                                   : 'Chạm vào một cột giờ bất kỳ trên biểu đồ để xem số xe chi tiết.',
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                             ),

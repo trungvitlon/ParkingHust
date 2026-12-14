@@ -11,10 +11,14 @@ export class ParkingLotsController {
     return this.parkingLotsService.findAll();
   }
 
-  // API mới: GET /parking-lots/:id/traffic?range=today|week
+  // API mới: GET /parking-lots/:id/traffic?range=today|week&dayOfWeek=0..6
   @Get(':id/traffic')
-  getTraffic(@Param('id') id: string, @Query('range') range?: string) {
-    return this.parkingLotsService.getTrafficStats(id, range || 'today');
+  getTraffic(
+    @Param('id') id: string,
+    @Query('range') range?: string,
+    @Query('dayOfWeek') dayOfWeek?: string,
+  ) {
+    return this.parkingLotsService.getTrafficStats(id, range || 'today', dayOfWeek);
   }
 
   // API 2: Xem chi tiết 1 nhà xe theo ID: GET /parking-lots/:id

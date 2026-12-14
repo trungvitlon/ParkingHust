@@ -76,12 +76,20 @@ export class ParkingLotsService {
     };
   }
 
-  // Thống kê lưu lượng xe vào/ra theo từng giờ (06h - 22h, giờ Việt Nam UTC+7)
-  async getTrafficStats(id: string, range: string = 'today') {
+  // Thống kê lưu lượng xe vào/ra theo từng giờ (06h - 22h, giờ Việt Nam UTC+7) & lọc theo thứ trong tuần (Task 3)
+  async getTrafficStats(id: string, range: string = 'today', dayOfWeek?: string) {
     const lot = await this.prisma.parkingLot.findUnique({ where: { id } });
     if (!lot) {
       throw new NotFoundException(`Không tìm thấy nhà xe với ID: ${id}`);
     }
+
+    const parsedDay =
+      dayOfWeek !== undefined && dayOfWeek !== '' && dayOfWeek !== 'all'
+        ? Number(dayOfWeek)
+        : null;
+    const targetDay = parsedDay !== null && !Number.isNaN(parsedDay) && parsedDay >= 0 && parsedDay <= 6
+      ? parsedDay
+      : null;
 
     const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
     const nowVn = new Date(Date.now() + VN_OFFSET_MS);
@@ -89,8 +97,9 @@ export class ParkingLotsService {
       Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate(), 0, 0, 0),
     );
 
-    if (range === 'week') {
-      startOfDayVn.setUTCDate(startOfDayVn.getUTCDate() - 6); // 7 ngày gần nhất
+    // Nếu lọc theo thứ trong tuần hoặc chọn 7 ngày thì quét dữ liệu 7 ngày gần nhất
+    if (range === 'week' || targetDay !== null) {
+      startOfDayVn.setUTCDate(startOfDayVn.getUTCDate() - 6);
     }
     const startUtc = new Date(startOfDayVn.getTime() - VN_OFFSET_MS);
 
@@ -113,38 +122,51 @@ export class ParkingLotsService {
         label: `${hour.toString().padStart(2, '0')}h`,
         inCount: 0,
         outCount: 0,
+        isPeak: false,
       };
     });
 
-    const getVnHour = (d: Date) => new Date(d.getTime() + VN_OFFSET_MS).getUTCHours();
+    const getVnDate = (d: Date) => new Date(d.getTime() + VN_OFFSET_MS);
 
     let totalIn = 0;
     let totalOut = 0;
 
     for (const s of sessions) {
       if (s.checkInTime >= startUtc) {
-        const hIn = getVnHour(s.checkInTime);
-        if (hIn >= 6 && hIn <= 22) {
-          hourly[hIn - 6].inCount++;
-          totalIn++;
+        const vnIn = getVnDate(s.checkInTime);
+        if (targetDay === null || vnIn.getUTCDay() === targetDay) {
+          const hIn = vnIn.getUTCHours();
+          if (hIn >= 6 && hIn <= 22) {
+            hourly[hIn - 6].inCount++;
+            totalIn++;
+          }
         }
       }
       if (s.checkOutTime && s.checkOutTime >= startUtc) {
-        const hOut = getVnHour(s.checkOutTime);
-        if (hOut >= 6 && hOut <= 22) {
-          hourly[hOut - 6].outCount++;
-          totalOut++;
+        const vnOut = getVnDate(s.checkOutTime);
+        if (targetDay === null || vnOut.getUTCDay() === targetDay) {
+          const hOut = vnOut.getUTCHours();
+          if (hOut >= 6 && hOut <= 22) {
+            hourly[hOut - 6].outCount++;
+            totalOut++;
+          }
         }
       }
     }
 
     const peakIn = [...hourly].sort((a, b) => b.inCount - a.inCount)[0];
     const peakOut = [...hourly].sort((a, b) => b.outCount - a.outCount)[0];
+    const peakThreshold = peakIn.inCount > 0 ? Math.max(1, Math.ceil(peakIn.inCount * 0.85)) : 0;
+
+    for (const item of hourly) {
+      item.isPeak = peakThreshold > 0 && item.inCount >= peakThreshold;
+    }
 
     return {
       parkingLotId: lot.id,
       parkingLotName: lot.name,
       range,
+      dayOfWeek: targetDay ?? 'all',
       totalIn,
       totalOut,
       peakInHour: peakIn.inCount > 0 ? `${peakIn.label} - ${(peakIn.hour + 1).toString().padStart(2, '0')}h` : 'Chưa có',
